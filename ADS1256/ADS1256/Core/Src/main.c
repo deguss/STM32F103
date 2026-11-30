@@ -49,6 +49,9 @@ int main(void){
 	static uint8_t nmea_valid;
 	static dateTimeStruct startdT;
 	static uint8_t sat_in_view;
+	static uint32_t reported_adc_dropped_buffers;
+	static uint32_t usb_dropped_buffers;
+	static uint32_t reported_usb_dropped_buffers;
 	char str[64];
 	uint16_t intADCraw[5];
 	enum display_pages {ADS, INTADC} display_page = ADS;
@@ -261,16 +264,26 @@ int main(void){
 					ITM_SendString(query_str);
 				}
 				else{
-					ADS_state = ADS_INIT;
 					uint16_t value, index;
-					sscanf(cmd_str, "CONF:SPS %hu", &value);
-					index = getSPSindex(validateSPS(value));
-					adcDataArray[0].sps = sps[index];
-					adcDataArray[0].length = bufferSizes[index];
-					adcDataArray[1].sps = sps[index];
-					adcDataArray[1].length = bufferSizes[index];
-					snprintf(str, sizeof(str), "SPS set to %u\n", adcDataArray[0].sps);
-					ITM_SendString(str);
+					if (sscanf(cmd_str, "CONF:SPS %hu", &value) == 1){
+						index = getSPSindex(validateSPS(value));
+						HAL_NVIC_DisableIRQ(EXTI0_IRQn);
+						__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_0);
+						HAL_NVIC_ClearPendingIRQ(EXTI0_IRQn);
+						sps_index = (uint8_t)index;
+						idx = 0;
+						flagBufferFull = 0;
+						arrW_idx = 0;
+						arrR_idx = 1;
+						for (uint8_t i = 0; i < 2; i++){
+							adcDataArray[i].sps = sps[index];
+							adcDataArray[i].length = bufferSizes[index];
+							adcDataArray[i].epochtime = 0;
+						}
+						ADS_state = ADS_INIT;
+						snprintf(str, sizeof(str), "SPS set to %u\n", adcDataArray[0].sps);
+						ITM_SendString(str);
+					}
 				}
 
 			}
@@ -326,12 +339,20 @@ int main(void){
 
 		if (display_page == ADS && (ADS_state == ADS_READY || ADS_state == ADS_RECORDING )) {
 			if (flagBufferFull){ //ADC receive ring buffer full
-				flagBufferFull = 0;
+				AdcDataArrayStruct *completed_buffer = &adcDataArray[arrR_idx];
+				if (GPS_state == GPS_TIME){
+					completed_buffer->epochtime = datetime_to_epoch(dateTimeNow);
+				}
+				else {
+					completed_buffer->epochtime = 0;
+				}
 				if (USB_state == USBD_OK && elog){
-					transmitArrayOverUSB(&adcDataArray[arrR_idx]);
+					if (transmitArrayOverUSB(completed_buffer) != USBD_OK){
+						usb_dropped_buffers++;
+					}
 				}
 				if (SD_state == SD_OK && GPS_state == GPS_TIME){
-					fres = writeArrayToFile(&adcDataArray[arrR_idx], &startdT);
+					fres = writeArrayToFile(completed_buffer, &startdT);
 					if (fres != FR_OK) {
 						lcd_cursor(&lcd, 1,0);
 						print_fresult(fres, str);
@@ -355,6 +376,7 @@ int main(void){
 						}
 					}
 				}
+				flagBufferFull = 0;
 			} //end flagBufferFull
 			else if (HAL_GetTick() - timer_ADS > 500){ //check if 500ms ellapsed
 				timer_ADS = HAL_GetTick();	//update timer with present value of time
@@ -376,6 +398,17 @@ int main(void){
 				lcd_line(&lcd, str);
 			}
 
+		}
+
+		if (adc_dropped_buffers != reported_adc_dropped_buffers){
+			reported_adc_dropped_buffers = adc_dropped_buffers;
+			snprintf(str, sizeof(str), "ADC buffers dropped: %lu\n", (unsigned long)reported_adc_dropped_buffers);
+			ITM_SendString(str);
+		}
+		if (usb_dropped_buffers != reported_usb_dropped_buffers){
+			reported_usb_dropped_buffers = usb_dropped_buffers;
+			snprintf(str, sizeof(str), "USB buffers dropped: %lu\n", (unsigned long)reported_usb_dropped_buffers);
+			ITM_SendString(str);
 		}
 
 		//ITM_SendString(GPS_rx_buf);

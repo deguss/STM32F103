@@ -69,11 +69,13 @@ extern UART_HandleTypeDef huart1;
 
 
 extern const uint8_t bufferSizes[16];
-extern uint16_t flagBufferFull;
+extern volatile uint16_t flagBufferFull;
+extern volatile uint32_t adc_dropped_buffers;
 extern AdcDataArrayStruct adcDataArray[2];
-extern uint8_t arrW_idx;	//index of adcDataArray for writing
-extern uint8_t arrR_idx;	//index of adcDataArray for reading
-extern uint8_t sps_index;
+extern volatile uint8_t arrW_idx;	//index of adcDataArray for writing
+extern volatile uint8_t arrR_idx;	//index of adcDataArray for reading
+extern volatile uint32_t idx;
+extern volatile uint8_t sps_index;
 extern uint8_t pga_index;
 extern volatile int8_t sig_enc;
 extern volatile int8_t sig_btn;
@@ -81,7 +83,7 @@ extern volatile int8_t sig_btn;
 extern char GPS_rx_buf[]; // Buffer to store the received string
 extern uint16_t GPS_rx_index; // Index for the received_string buffer
 
-void transmitArrayOverUSB(AdcDataArrayStruct *arr);
+uint8_t transmitArrayOverUSB(AdcDataArrayStruct *arr);
 
 void NMI_Handler(void);
 void HardFault_Handler(void);

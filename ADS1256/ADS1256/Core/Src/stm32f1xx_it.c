@@ -42,11 +42,12 @@ extern DMA_HandleTypeDef hdma_adc1;
 uint8_t adcData[3];
 
 AdcDataArrayStruct adcDataArray[2];
-uint8_t arrW_idx=0;	//index of adcDataArray for writing
-uint8_t arrR_idx=1;	//index of adcDataArray for reading
-uint32_t idx=0;		//index within adcDataArray.data
-uint16_t flagBufferFull = 0;
-uint8_t  sps_index = 6;	//default 50Hz sample rate
+volatile uint8_t arrW_idx=0;	//index of adcDataArray for writing
+volatile uint8_t arrR_idx=1;	//index of adcDataArray for reading
+volatile uint32_t idx=0;		//index within adcDataArray.data
+volatile uint16_t flagBufferFull = 0;
+volatile uint32_t adc_dropped_buffers = 0;
+volatile uint8_t  sps_index = 6;	//default 50Hz sample rate
 uint8_t pga_index = 0; //default PGA = 1
 extern uint16_t Timer1, Timer2;
 
@@ -75,7 +76,7 @@ char GPS_rx_buf[200]; // Buffer to store the received string
 uint16_t GPS_rx_index = 0; // Index for the received_string buffer
 
 // Function to transmit variable length int32_t array over USB CDC
-void transmitArrayOverUSB(AdcDataArrayStruct *arr){
+uint8_t transmitArrayOverUSB(AdcDataArrayStruct *arr){
 /*typedef struct {
 	uint16_t length;
 	uint16_t sps;
@@ -86,11 +87,12 @@ void transmitArrayOverUSB(AdcDataArrayStruct *arr){
 	int32_t data[ADCBUFLEN];
 } AdcDataArrayStruct;*/
 
-    // Calculate the total size of the data to be sent
-    size_t totalSize = 2+2+4+1+1+2 + arr->length*sizeof(int32_t);
+    if (arr == NULL || arr->length == 0 || arr->length > ADCBUFLEN) {
+		return USBD_FAIL;
+    }
 
-    // Transmit the data over USB CDC
-    CDC_Transmit_FS((uint8_t *)arr, totalSize);
+    size_t totalSize = 12 + arr->length*sizeof(int32_t);
+    return CDC_Transmit_FS((uint8_t *)arr, totalSize);
 }
 
 
@@ -155,14 +157,15 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
 			idx++;
 			if(idx >= bufferSizes[sps_index]){
 				idx=0;
+				if (flagBufferFull){
+					adc_dropped_buffers++;
+					break;
+				}
 				adcDataArray[arrW_idx].length = bufferSizes[sps_index];
-				flagBufferFull = 1;
 				//switch over to next ring buffer
 				arrR_idx=arrW_idx;		//read lags 1 behind write
-				arrW_idx++;
-				if (arrW_idx>1){
-					arrW_idx = 0;
-				}
+				flagBufferFull = 1;
+				arrW_idx = 1U - arrW_idx;
 			}
 			break;
 
