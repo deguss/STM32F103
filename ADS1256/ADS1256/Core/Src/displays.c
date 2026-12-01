@@ -93,7 +93,7 @@ void update_display_config(void){
 				i = (int)sps_index + sig_enc;
 				sps_index = (uint8_t)(MIN(MAX(i,0),getMaxSPSindex(config_channels)));
 			}
-			if (selection==1){  //adjusting PGA
+			if (selection==1){  //adjusting voltage range via shared PGA
 				i = (int)pga_index + sig_enc;
 				pga_index = (uint8_t)(MIN(MAX(i,0),(NUM_PGA_OPTIONS-1)));
 				adcDataArray[0].gain = pga[pga_index];

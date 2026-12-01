@@ -20,6 +20,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "usbd_cdc_if.h"
+#include "core_cm3.h"
 #include <string.h>
 
 /* USER CODE BEGIN INCLUDE */
@@ -89,8 +90,19 @@
 /* Create buffer for reception and transmission           */
 /* It's up to user to redefine and/or remove those define */
 /** Received data over USB are stored in this buffer      */
-uint8_t UserRxBufferFS[APP_RX_DATA_SIZE];
-uint16_t usb_received;
+static uint8_t UserRxBufferFS[APP_RX_DATA_SIZE];
+
+#define CDC_RX_QUEUE_DEPTH 4U
+
+typedef struct {
+  uint8_t data[CDC_COMMAND_MAX_SIZE];
+  uint8_t length;
+} CDC_RxPacket;
+
+static CDC_RxPacket rx_queue[CDC_RX_QUEUE_DEPTH];
+static volatile uint8_t rx_queue_head;
+static volatile uint8_t rx_queue_tail;
+static volatile uint32_t rx_queue_dropped_packets;
 
 /** Data to send over USB CDC are stored in this buffer   */
 uint8_t UserTxBufferFS[APP_TX_DATA_SIZE];
@@ -128,6 +140,44 @@ static int8_t CDC_DeInit_FS(void);
 static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length);
 static int8_t CDC_Receive_FS(uint8_t* pbuf, uint32_t *Len);
 
+uint8_t CDC_RxPop(uint8_t *data, uint16_t *length)
+{
+  uint8_t tail = rx_queue_tail;
+  uint8_t head = rx_queue_head;
+
+  if (data == NULL || length == NULL || tail == head) {
+    return 0;
+  }
+
+  __DMB();
+  *length = rx_queue[tail].length;
+  memcpy(data, rx_queue[tail].data, *length);
+  __DMB();
+  rx_queue_tail = (uint8_t)((tail + 1U) % CDC_RX_QUEUE_DEPTH);
+  return 1;
+}
+
+uint32_t CDC_RxDroppedPackets(void)
+{
+  return rx_queue_dropped_packets;
+}
+
+static void CDC_QueueRxPacket(const uint8_t *data, uint32_t length)
+{
+  uint8_t head = rx_queue_head;
+  uint8_t next = (uint8_t)((head + 1U) % CDC_RX_QUEUE_DEPTH);
+
+  if (data == NULL || length == 0U || length > CDC_COMMAND_MAX_SIZE || next == rx_queue_tail) {
+    rx_queue_dropped_packets++;
+    return;
+  }
+
+  memcpy(rx_queue[head].data, data, length);
+  rx_queue[head].length = (uint16_t)length;
+  __DMB();
+  rx_queue_head = next;
+}
+
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_DECLARATION */
 
 /* USER CODE END PRIVATE_FUNCTIONS_DECLARATION */
@@ -153,6 +203,9 @@ static int8_t CDC_Init_FS(void)
 {
   /* USER CODE BEGIN 3 */
   /* Set Application Buffers */
+  rx_queue_head = 0;
+  rx_queue_tail = 0;
+  rx_queue_dropped_packets = 0;
   USBD_CDC_SetTxBuffer(&hUsbDeviceFS, UserTxBufferFS, 0);
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
   return (USBD_OK);
@@ -260,16 +313,14 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
   */
 static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 {
-  // printf("CDC_Receive_FS: %d bytes\n",*Len);
-  usb_received = *Len;
-  /* USER CODE BEGIN 6 */
-  USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
-  USBD_CDC_ReceivePacket(&hUsbDeviceFS);
-  /* for (int i=0; i<*Len; i++){
-	  printf("0x%02X ", *(Buf+i));
+  if (Len != NULL) {
+    CDC_QueueRxPacket(Buf, *Len);
+  } else {
+    rx_queue_dropped_packets++;
   }
-  printf("\n");
-  */
+  /* USER CODE BEGIN 6 */
+  USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
+  USBD_CDC_ReceivePacket(&hUsbDeviceFS);
   return (USBD_OK);
   /* USER CODE END 6 */
 }

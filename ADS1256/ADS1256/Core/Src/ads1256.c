@@ -1,5 +1,4 @@
 #include <ads1256.h>
-#include <stdlib.h>
 #include <string.h>
 
 // The corresponding sps values as an array
@@ -128,9 +127,33 @@ uint16_t getSPSindex(int input) {
     }
 }
 
+static bool parseDecimalUint16(const char *input, uint16_t *value) {
+    uint32_t parsed = 0;
+
+    if (input == NULL || value == NULL || *input == '\0') {
+        return false;
+    }
+
+    while (*input != '\0') {
+        uint8_t digit;
+
+        if (*input < '0' || *input > '9') {
+            return false;
+        }
+        digit = (uint8_t)(*input - '0');
+        if (parsed > (UINT16_MAX - digit) / 10U) {
+            return false;
+        }
+        parsed = parsed * 10U + digit;
+        input++;
+    }
+
+    *value = (uint16_t)parsed;
+    return true;
+}
+
 bool parseSPSIndex(const char *input, uint8_t *index) {
-    char *end;
-    long value;
+    uint16_t value;
 
     if (input == NULL || index == NULL) {
         return false;
@@ -141,16 +164,35 @@ bool parseSPSIndex(const char *input, uint8_t *index) {
         return true;
     }
 
-    value = strtol(input, &end, 10);
-    if (end == input || *end != '\0' || value < 0 || value > UINT16_MAX) {
+    if (!parseDecimalUint16(input, &value)) {
         return false;
     }
-    if (validateSPS((int)value) != (uint16_t)value || value == 2) {
+    if (validateSPS((int)value) != value || value == 2) {
         return false;
     }
 
     *index = (uint8_t)getSPSindex((int)value);
     return true;
+}
+
+bool parseRangeIndex(const char *input, uint8_t *index) {
+    uint16_t value;
+
+    if (input == NULL || index == NULL) {
+        return false;
+    }
+
+    if (!parseDecimalUint16(input, &value)) {
+        return false;
+    }
+
+    for (uint8_t i = 0; i < NUM_PGA_OPTIONS; i++) {
+        if (range[i] == (uint16_t)value) {
+            *index = i;
+            return true;
+        }
+    }
+    return false;
 }
 
 void formatSPSIndex(uint8_t index, char *buffer, size_t buffer_size) {
@@ -191,6 +233,13 @@ uint8_t getMaxSPSindex(uint8_t channels) {
             return 10;  // 1 kSPS maximum
         default:
             return NUM_SPS_OPTIONS - 1;
+    }
+}
+
+static void waitAds1256RegisterReadDelay(void) {
+    /* At 72 MHz, this exceeds t6: 50 ADS1256 CLKIN periods (6.51 us at 7.68 MHz). */
+    for (volatile uint16_t delay_cycles = 0; delay_cycles < 600; delay_cycles++) {
+        __NOP();
     }
 }
 
@@ -255,24 +304,19 @@ uint8_t check_range(int value, uint8_t LLIM, uint8_t ULIM) {
 }
 
 uint8_t readRegister(uint8_t reg){
-    uint8_t dat;
+    uint8_t dat = UINT8_MAX;
 
     uint8_t command[2];
     command[0] = CMD_RREG_BASE | reg;
     command[1] = 0; // read (this + 1) registers
 
-    HAL_SPI_Transmit(&hspi1, command, 2, HAL_MAX_DELAY); // Send register address and data
-    ;
-    ;
-    ;
-    ;
-    ;
-    ;
-    ;
-    ;
-    ;
-    ;
-    HAL_SPI_Receive(&hspi1, &dat, 1, HAL_MAX_DELAY); // read register
+    if (HAL_SPI_Transmit(&hspi1, command, 2, HAL_MAX_DELAY) != HAL_OK) {
+        return UINT8_MAX;
+    }
+    waitAds1256RegisterReadDelay();
+    if (HAL_SPI_Receive(&hspi1, &dat, 1, HAL_MAX_DELAY) != HAL_OK) {
+        return UINT8_MAX;
+    }
     return dat;
 }
 
@@ -443,10 +487,16 @@ uint8_t setChannelForScan(uint8_t AIN_P, uint8_t AIN_N) {
     if (HAL_SPI_Transmit(&hspi1, tx_data, sizeof(tx_data), HAL_MAX_DELAY) != HAL_OK) {
         return 1;
     }
+    if (readRegister(REG_MUX) != mux_channel) {
+        return 1;
+    }
 
     command = CMD_SYNC;
     if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
         return 1;
+    }
+    for (volatile uint16_t delay_cycles = 0; delay_cycles < 400; delay_cycles++) {
+        __NOP();
     }
     command = CMD_WAKEUP;
     if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {

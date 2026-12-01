@@ -213,7 +213,7 @@ void MX_SPI1_Init(SPI_HandleTypeDef* hspi1) {
 	hspi1->Init.DataSize = SPI_DATASIZE_8BIT;
 	hspi1->Init.CLKPolarity = SPI_POLARITY_LOW;
 	hspi1->Init.CLKPhase = SPI_PHASE_2EDGE;
-	hspi1->Init.NSS = SPI_NSS_HARD_OUTPUT;
+	hspi1->Init.NSS = SPI_NSS_SOFT;
 	hspi1->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16; //2.25MBit/s
 	hspi1->Init.FirstBit = SPI_FIRSTBIT_MSB;
 	hspi1->Init.TIMode = SPI_TIMODE_DISABLE;
@@ -261,11 +261,11 @@ void MX_GPIO_Init(void){
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
     HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-    /*Configure GPIOA pin 4 for LCD_RS */
-    GPIO_InitStruct.Pin = GPIO_PIN_4;
-    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-    HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+     /* PA4 is LCD_RS. */
+     GPIO_InitStruct.Pin = GPIO_PIN_4;
+     GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
     /*Configure GPIOC pin 13 for LCD_E */
     GPIO_InitStruct.Pin = GPIO_PIN_13;
@@ -277,6 +277,12 @@ void MX_GPIO_Init(void){
 	/*Configure GPIO pin : EXTI0: DRDY, EXTI2: PPS, EXTI10: ROTA, EXTI11: ROTB */
 	GPIO_InitStruct.Pin = GPIO_PIN_0 | GPIO_PIN_2 | GPIO_PIN_10 | GPIO_PIN_11;
 	GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+	GPIO_InitStruct.Pull = GPIO_PULLUP;
+	HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+	/* PB1 reads the same DRDY net as PB0; PB0 remains the EXTI0 source. */
+	GPIO_InitStruct.Pin = GPIO_PIN_1;
+	GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
 	GPIO_InitStruct.Pull = GPIO_PULLUP;
 	HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 

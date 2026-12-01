@@ -34,7 +34,7 @@ static ADS_states startSampling(void){
 	}
 	configureAdcCapture(config_channels, sps_index, pga[pga_index]);
 
-	setGain(getSPSRegValue(sps[sps_index]), pga_const[pga_index]);	//continuous conversation starts here
+	setGain(getSPSRegValue(sps[sps_index]), pga_const[pga_index]);
 
 	HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 7);
 	HAL_NVIC_EnableIRQ(EXTI0_IRQn); //enable DRDY interrupt
@@ -51,11 +51,13 @@ int main(void){
 	static uint32_t reported_adc_dropped_buffers;
 	static uint32_t usb_dropped_buffers;
 	static uint32_t reported_usb_dropped_buffers;
+	static uint32_t reported_usb_rx_dropped_packets;
 	char str[64];
 	uint16_t intADCraw[5];
 	enum display_pages {ADS, INTADC} display_page = ADS;
-	char cmd_str[21];
+	char cmd_str[CDC_COMMAND_MAX_SIZE + 1U];
 	char query_str[21];
+	uint16_t cmd_length;
 	static int elog = 0;	//indicates whether data is transmitted to host over USB. Initiated by command INIT:ELOG
 
 
@@ -207,20 +209,18 @@ int main(void){
 	while (1){
 	//---------------------------------------------------------------------------------------
 		// -------------- interprete commands received over USB --------------------
-		if (usb_received){
+		if (CDC_RxPop((uint8_t *)cmd_str, &cmd_length)){
+			cmd_str[cmd_length] = '\0';
 #ifdef DEBUG
 			ITM_SendString("USB_receive: ");
 			lcd_cursor(&lcd, 3,0);
-			snprintf(str, usb_received+1, "%s", UserRxBufferFS);
+			snprintf(str, sizeof(str), "%.20s", cmd_str);
 			ITM_SendString(str);
 			ITM_SendString("\n");
 			lcd_line(&lcd, str);
 #endif
 
-			strcpy(cmd_str, (char *)(UserRxBufferFS)); //null terminate string
-			memset(UserRxBufferFS, 0, APP_RX_DATA_SIZE);
-			size_t char_length = strlen(cmd_str);
-			char last_char = cmd_str[char_length-1];
+			char last_char = cmd_str[cmd_length - 1U];
 
 			if (strncmp((const char *)("*RST"), cmd_str, 4) == 0){
 				NVIC_SystemReset();
@@ -253,7 +253,6 @@ int main(void){
 						if (requested_channels != 1 && requested_channels != 2 && requested_channels != 4){
 							ITM_SendString("invalid channel count\n");
 							update_display_config();
-							usb_received = 0;
 							continue;
 						}
 						HAL_NVIC_DisableIRQ(EXTI0_IRQn);
@@ -304,8 +303,38 @@ int main(void){
 				}
 
 			}
+			if (strncmp((const char *)("CONF:RANGE"), cmd_str, 10) == 0){
+				if (last_char == '?'){
+					size_t len = snprintf(query_str, sizeof(query_str), "%u", (unsigned int)range[pga_index]);
+					CDC_Transmit_FS((uint8_t *)query_str, len);
+				}
+				else{
+					uint8_t index;
+					if (sscanf(cmd_str, "CONF:RANGE %20s", query_str) == 1 &&
+							parseRangeIndex(query_str, &index)){
+						HAL_NVIC_DisableIRQ(EXTI0_IRQn);
+						__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_0);
+						HAL_NVIC_ClearPendingIRQ(EXTI0_IRQn);
+						pga_index = index;
+						idx = 0;
+						flagBufferFull = 0;
+						arrW_idx = 0;
+						arrR_idx = 1;
+						ADS_state = ADS_INIT;
+					}
+					else {
+						ITM_SendString("invalid voltage range; use 5000,2500,1250,625,312,156,78 mV\n");
+					}
+				}
+			}
 			update_display_config();
-			usb_received = 0;
+		} // end of interpreting commands received over USB --------------------
+		uint32_t usb_rx_dropped_packets = CDC_RxDroppedPackets();
+		if (usb_rx_dropped_packets != reported_usb_rx_dropped_packets) {
+			snprintf(str, sizeof(str), "USB RX dropped packets: %lu\n",
+					(unsigned long)usb_rx_dropped_packets);
+			ITM_SendString(str);
+			reported_usb_rx_dropped_packets = usb_rx_dropped_packets;
 		} // end of interpreting commands received over USB --------------------
 
 		if (dma_complete){

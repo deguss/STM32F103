@@ -104,6 +104,7 @@ uint8_t check_range(int value, uint8_t LLIM, uint8_t ULIM);
 uint16_t getSPSindex(int input);
 uint16_t validateSPS(int input);
 bool parseSPSIndex(const char *input, uint8_t *index);
+bool parseRangeIndex(const char *input, uint8_t *index);
 void formatSPSIndex(uint8_t index, char *buffer, size_t buffer_size);
 uint16_t getSPSHeaderValue(uint8_t index);
 uint8_t validateChannelCount(int input);

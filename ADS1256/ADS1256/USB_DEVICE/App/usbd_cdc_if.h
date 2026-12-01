@@ -48,11 +48,12 @@
   * @{
   */
 /* Define size for the receive and transmit buffer over CDC */
-#define APP_RX_DATA_SIZE  32
+#define APP_RX_DATA_SIZE  64
 #define APP_TX_DATA_SIZE  512
+#define CDC_COMMAND_MAX_SIZE 20
 
-extern uint8_t UserRxBufferFS[APP_RX_DATA_SIZE];
-extern uint16_t usb_received;
+uint8_t CDC_RxPop(uint8_t *data, uint16_t *length);
+uint32_t CDC_RxDroppedPackets(void);
 
 /**
   * @}
