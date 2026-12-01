@@ -1,4 +1,6 @@
 #include <ads1256.h>
+#include <stdlib.h>
+#include <string.h>
 
 // The corresponding sps values as an array
 const uint16_t sps[NUM_SPS_OPTIONS] = {
@@ -126,6 +128,72 @@ uint16_t getSPSindex(int input) {
     }
 }
 
+bool parseSPSIndex(const char *input, uint8_t *index) {
+    char *end;
+    long value;
+
+    if (input == NULL || index == NULL) {
+        return false;
+    }
+
+    if (strcmp(input, "2.5") == 0 || strcmp(input, "2") == 0) {
+        *index = 0;
+        return true;
+    }
+
+    value = strtol(input, &end, 10);
+    if (end == input || *end != '\0' || value < 0 || value > UINT16_MAX) {
+        return false;
+    }
+    if (validateSPS((int)value) != (uint16_t)value || value == 2) {
+        return false;
+    }
+
+    *index = (uint8_t)getSPSindex((int)value);
+    return true;
+}
+
+void formatSPSIndex(uint8_t index, char *buffer, size_t buffer_size) {
+    if (buffer == NULL || buffer_size == 0) {
+        return;
+    }
+
+    if (index == 0) {
+        snprintf(buffer, buffer_size, "2.5");
+    } else if (index < NUM_SPS_OPTIONS) {
+        snprintf(buffer, buffer_size, "%u", sps[index]);
+    } else {
+        snprintf(buffer, buffer_size, "100");
+    }
+}
+
+uint16_t getSPSHeaderValue(uint8_t index) {
+    return (index == 0) ? SPS_HEADER_2_5 :
+           (index < NUM_SPS_OPTIONS) ? sps[index] : sps[8];
+}
+
+uint8_t validateChannelCount(int input) {
+    switch (input) {
+        case 1:
+        case 2:
+        case 4:
+            return (uint8_t)input;
+        default:
+            return 1;
+    }
+}
+
+uint8_t getMaxSPSindex(uint8_t channels) {
+    switch (validateChannelCount(channels)) {
+        case 2:
+            return 11;  // 2 kSPS maximum
+        case 4:
+            return 10;  // 1 kSPS maximum
+        default:
+            return NUM_SPS_OPTIONS - 1;
+    }
+}
+
 // A lookup function to get the value corresponding to the input
 uint8_t getSPSRegValue(int input) {
     switch (input) {
@@ -153,13 +221,17 @@ uint8_t getSPSRegValue(int input) {
 
 // Calculate average (avoiding float)
 int32_t calculate_average(const int32_t *Array, size_t length) {
+    return calculate_average_channel(Array, length, 1, 0);
+}
+
+int32_t calculate_average_channel(const int32_t *Array, size_t length, uint8_t channels, uint8_t channel) {
 	int64_t sum = 0;
-	if (length == 0) {
+	if (Array == NULL || length == 0 || channels == 0 || channel >= channels) {
 		return 0; // Or handle the error in a more robust way
 	}
 
 	for (size_t i = 0; i < length; i++) {
-		sum += Array[i];
+		sum += Array[i * channels + channel];
 	}
 
 	// Crucial: Handle potential overflow.  If sum is too large, this will wrap around.
@@ -348,6 +420,44 @@ uint8_t setChannel(int8_t AIN_P, int8_t AIN_N) {
     }
     return 1;
 
+}
+
+uint8_t setChannelForScan(uint8_t AIN_P, uint8_t AIN_N) {
+    uint8_t mux_channel;
+    uint8_t command;
+    uint8_t tx_data[3];
+
+    if (AIN_P > 7 || AIN_N > 7) {
+        return 1;
+    }
+
+    mux_channel = (uint8_t)((AIN_P << 4) | AIN_N);
+    command = CMD_SDATAC;
+    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
+        return 1;
+    }
+
+    tx_data[0] = CMD_WREG_BASE | REG_MUX;
+    tx_data[1] = 0;
+    tx_data[2] = mux_channel;
+    if (HAL_SPI_Transmit(&hspi1, tx_data, sizeof(tx_data), HAL_MAX_DELAY) != HAL_OK) {
+        return 1;
+    }
+
+    command = CMD_SYNC;
+    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
+        return 1;
+    }
+    command = CMD_WAKEUP;
+    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
+        return 1;
+    }
+    command = CMD_RDATAC;
+    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
+        return 1;
+    }
+
+    return 0;
 }
 
 void setGain(uint8_t drate, uint8_t gain) {

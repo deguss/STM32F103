@@ -51,8 +51,12 @@ volatile uint8_t  sps_index = 6;	//default 50Hz sample rate
 uint8_t pga_index = 0; //default PGA = 1
 extern uint16_t Timer1, Timer2;
 
+static uint8_t active_channels = 1;
+static uint8_t active_sps_index = 6;
+static uint8_t scan_channel_index;
+
 const uint8_t bufferSizes[16] = {
-    5,	//2.5Hz
+    5,	//2.5 SPS
     5,	//5Hz
     10,	//10Hz
     15,	//15Hz
@@ -69,6 +73,32 @@ const uint8_t bufferSizes[16] = {
     125,//15kHz
 	125 //30kHz
 };
+
+static uint16_t activeBufferLength(void) {
+    uint16_t max_samples_per_channel = ADCBUFLEN / active_channels;
+    return (bufferSizes[active_sps_index] < max_samples_per_channel) ?
+            bufferSizes[active_sps_index] : max_samples_per_channel;
+}
+
+void configureAdcCapture(uint8_t channels, uint8_t rate_index, uint8_t gain) {
+    active_channels = validateChannelCount(channels);
+    active_sps_index = (rate_index <= getMaxSPSindex(active_channels)) ?
+            rate_index : getMaxSPSindex(active_channels);
+    sps_index = active_sps_index;
+    scan_channel_index = 0;
+    idx = 0;
+    flagBufferFull = 0;
+    arrW_idx = 0;
+    arrR_idx = 1;
+
+    for (uint8_t i = 0; i < 2; i++) {
+        adcDataArray[i].sps = getSPSHeaderValue(active_sps_index);
+        adcDataArray[i].length = activeBufferLength();
+        adcDataArray[i].gain = gain;
+        adcDataArray[i].channel = active_channels;
+        adcDataArray[i].epochtime = 0;
+    }
+}
 
 
 uint8_t rx_data; // Variable to store the received byte
@@ -87,11 +117,14 @@ uint8_t transmitArrayOverUSB(AdcDataArrayStruct *arr){
 	int32_t data[ADCBUFLEN];
 } AdcDataArrayStruct;*/
 
-    if (arr == NULL || arr->length == 0 || arr->length > ADCBUFLEN) {
+    if (arr == NULL || arr->length == 0 || arr->channel == 0 ||
+            arr->channel > ADS1256_MAX_CHANNELS ||
+            validateChannelCount(arr->channel) != arr->channel ||
+            arr->length > ADCBUFLEN / arr->channel) {
 		return USBD_FAIL;
     }
 
-    size_t totalSize = 12 + arr->length*sizeof(int32_t);
+    size_t totalSize = 12 + arr->length * arr->channel * sizeof(int32_t);
     return CDC_Transmit_FS((uint8_t *)arr, totalSize);
 }
 
@@ -148,24 +181,38 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
 			//will be called on a falling edge of DRDY
 			HAL_SPI_Receive(&hspi1, adcData, 3, HAL_MAX_DELAY); // Receive 3 bytes of data
 
-			//store in first or second ring buffer
-			adcDataArray[arrW_idx].data[idx] = concatenateToInt32(adcData);
+			// Store frames sample-major: every channel at the same time index.
+			adcDataArray[arrW_idx].data[idx * active_channels + scan_channel_index] = concatenateToInt32(adcData);
 #if defined(DEBUG) && defined(TESTDATA)
-			adcDataArray[arrW_idx].data[idx] = arrW_idx+1;
+			adcDataArray[arrW_idx].data[idx * active_channels + scan_channel_index] = scan_channel_index + 1;
 #warning "TESTDATA ACTIVE!!!"
 #endif
-			idx++;
-			if(idx >= bufferSizes[sps_index]){
-				idx=0;
-				if (flagBufferFull){
-					adc_dropped_buffers++;
-					break;
+			scan_channel_index++;
+			if (scan_channel_index >= active_channels) {
+				scan_channel_index = 0;
+				idx++;
+				if(idx >= activeBufferLength()){
+					idx=0;
+					if (flagBufferFull){
+						adc_dropped_buffers++;
+					}
+					else {
+						adcDataArray[arrW_idx].length = activeBufferLength();
+						adcDataArray[arrW_idx].channel = active_channels;
+						//switch over to next ring buffer
+						arrR_idx=arrW_idx;		//read lags 1 behind write
+						flagBufferFull = 1;
+						arrW_idx = 1U - arrW_idx;
+					}
 				}
-				adcDataArray[arrW_idx].length = bufferSizes[sps_index];
-				//switch over to next ring buffer
-				arrR_idx=arrW_idx;		//read lags 1 behind write
-				flagBufferFull = 1;
-				arrW_idx = 1U - arrW_idx;
+			}
+
+			if (active_channels > 1) {
+				uint8_t ain_n = (uint8_t)(scan_channel_index * 2);
+				if (setChannelForScan((uint8_t)(ain_n + 1), ain_n) != 0) {
+					HAL_NVIC_DisableIRQ(EXTI0_IRQn);
+					ADS_state = ADS_ERROR;
+				}
 			}
 			break;
 

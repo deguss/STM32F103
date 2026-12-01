@@ -12,6 +12,18 @@
 #include "gps.h"
 #include "file.h"
 
+static const uint8_t channel_options[] = {1, 2, 4};
+
+static uint8_t channelOptionIndex(uint8_t channels) {
+	if (channels == 2) {
+		return 1;
+	}
+	if (channels == 4) {
+		return 2;
+	}
+	return 0;
+}
+
 /*void ITM_SendString(const char* str) {
     while (*str) {
         ITM_SendChar(*str++);
@@ -39,7 +51,8 @@ void ITM_Init(void) {
 
 
 void update_display_config(void){
-	static char str[21];
+	static char str[32];
+	static char rate_str[8];
 	static uint8_t selection;
 	static uint8_t callcnt;
 	int i;
@@ -49,7 +62,7 @@ void update_display_config(void){
 		if (sig_btn != 0){	//pressing BUTTON
 			sig_btn=0;
 			selection++;
-			if (selection==2){ //confirmation
+			if (selection==3){ //confirmation
 				FRESULT fres = readWriteConfigFile("config.txt", true);	//request to overwrite
 				callcnt=10;
 				if (fres != FR_OK){
@@ -58,16 +71,19 @@ void update_display_config(void){
 				else {
 					snprintf(str, sizeof(str), "config saved. wait!");
 					ADS_state = ADS_INIT;
+					HAL_NVIC_DisableIRQ(EXTI0_IRQn);
+					__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_0);
+					HAL_NVIC_ClearPendingIRQ(EXTI0_IRQn);
 					stopSampling();
 					selection = 0;
 				}
 				lcd_line(&lcd, str);
 			}
-			if (selection>=3){
+			if (selection>=4){
 				//ADS_state = ADS_ready;
 				//TODO what happens at the second BTN press?
 				//clamp at 3
-				selection=3;
+				selection=4;
 			}
 		}
 
@@ -75,12 +91,7 @@ void update_display_config(void){
 			if (selection==0){	//adjusting SPS
 					//int i = getSPSindex(adcDataArray.sps) + sig_enc;
 				i = (int)sps_index + sig_enc;
-				sps_index = (uint8_t)(MIN(MAX(i,0),(NUM_SPS_OPTIONS-1)));
-				adcDataArray[0].sps = sps[sps_index];
-				adcDataArray[0].length = bufferSizes[sps_index];
-				adcDataArray[1].sps = sps[sps_index];
-				adcDataArray[1].length = bufferSizes[sps_index];
-
+				sps_index = (uint8_t)(MIN(MAX(i,0),getMaxSPSindex(config_channels)));
 			}
 			if (selection==1){  //adjusting PGA
 				i = (int)pga_index + sig_enc;
@@ -89,11 +100,21 @@ void update_display_config(void){
 				adcDataArray[1].gain = pga[pga_index];
 
 			}
+			if (selection==2){  //adjusting channel count
+				i = (int)channelOptionIndex(config_channels) + sig_enc;
+				i = MIN(MAX(i, 0), (int)(sizeof(channel_options) / sizeof(channel_options[0]) - 1));
+				config_channels = channel_options[i];
+				if (sps_index > getMaxSPSindex(config_channels)) {
+					sps_index = getMaxSPSindex(config_channels);
+				}
+			}
 			sig_enc = 0;
 		}
 		//as this function is called with 500ms frequency, wait 10 calls (5s) for letting a further button press stop recording
-		if (selection < 2 && !callcnt){	//display "1000Hz 1ch +-5000mV" by default, but not for 5 seconds after config saved
-			snprintf(str, sizeof(str), "%5dHz %1dch +-%4dmV", adcDataArray[0].sps, config_channels, range[pga_index]);
+		if (selection < 3 && !callcnt){	//not for 5 seconds after config saved
+			formatSPSIndex(sps_index, rate_str, sizeof(rate_str));
+			snprintf(str, sizeof(str), "%5sHz %1dch +-%4dmV", rate_str, (int)config_channels, range[pga_index]);
+			str[20] = '\0';
 			lcd_line(&lcd, str);
 		}
 		if (callcnt){

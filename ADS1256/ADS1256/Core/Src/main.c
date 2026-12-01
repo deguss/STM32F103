@@ -27,15 +27,14 @@ TIM_HandleTypeDef htim4;
 uint32_t vdda, c0, c1, c2, c3;
 
 static ADS_states startSampling(void){
-	//configure differential channel: AIN1 - AIN0
+	// X = AIN1 - AIN0; subsequent scan pairs are AIN3-AIN2, AIN5-AIN4, AIN7-AIN6.
 	// test if communication to ADC works (read by register)
-	if (setChannel(0,1)){	//if not succeeded
+	if (setChannel(1,0)){	//if not succeeded
 		return ADS_ERROR;
 	}
-	adcDataArray[0].channel=1;
-	adcDataArray[1].channel=1;
+	configureAdcCapture(config_channels, sps_index, pga[pga_index]);
 
-	setGain(getSPSRegValue(adcDataArray[0].sps), pga_const[pga_index]);	//continuous conversation starts here
+	setGain(getSPSRegValue(sps[sps_index]), pga_const[pga_index]);	//continuous conversation starts here
 
 	HAL_NVIC_SetPriority(EXTI0_IRQn, 5, 7);
 	HAL_NVIC_EnableIRQ(EXTI0_IRQn); //enable DRDY interrupt
@@ -249,40 +248,58 @@ int main(void){
 					ITM_SendString(query_str);
 				}
 				else{
-					ADS_state = ADS_INIT;
-					sscanf(cmd_str, "CONF:CHAN %u", &config_channels);
-					snprintf(str, sizeof(str), "Channel set to %u\n", config_channels);
-					ITM_SendString(str);
+					unsigned int requested_channels;
+					if (sscanf(cmd_str, "CONF:CHAN %u", &requested_channels) == 1){
+						if (requested_channels != 1 && requested_channels != 2 && requested_channels != 4){
+							ITM_SendString("invalid channel count\n");
+							update_display_config();
+							usb_received = 0;
+							continue;
+						}
+						HAL_NVIC_DisableIRQ(EXTI0_IRQn);
+						__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_0);
+						HAL_NVIC_ClearPendingIRQ(EXTI0_IRQn);
+						config_channels = validateChannelCount((int)requested_channels);
+						if (sps_index > getMaxSPSindex(config_channels)){
+							sps_index = getMaxSPSindex(config_channels);
+						}
+						ADS_state = ADS_INIT;
+						snprintf(str, sizeof(str), "Channel set to %u\n", (unsigned int)config_channels);
+						ITM_SendString(str);
+					}
 				}
 
 			}
 			if (strncmp((const char *)("CONF:SPS"), cmd_str, 8) == 0){
 				ITM_SendString(cmd_str);
 				if (last_char == '?'){
-					size_t len = snprintf(query_str, sizeof(query_str), "%u", adcDataArray[0].sps);
+					formatSPSIndex(sps_index, query_str, sizeof(query_str));
+					size_t len = strlen(query_str);
 					CDC_Transmit_FS((uint8_t *)query_str, len);
 					ITM_SendString(query_str);
 				}
 				else{
-					uint16_t value, index;
-					if (sscanf(cmd_str, "CONF:SPS %hu", &value) == 1){
-						index = getSPSindex(validateSPS(value));
+					uint8_t index;
+					if (sscanf(cmd_str, "CONF:SPS %20s", query_str) == 1 &&
+							parseSPSIndex(query_str, &index)){
+						if (index > getMaxSPSindex(config_channels)){
+							index = getMaxSPSindex(config_channels);
+						}
 						HAL_NVIC_DisableIRQ(EXTI0_IRQn);
 						__HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_0);
 						HAL_NVIC_ClearPendingIRQ(EXTI0_IRQn);
-						sps_index = (uint8_t)index;
+						sps_index = index;
 						idx = 0;
 						flagBufferFull = 0;
 						arrW_idx = 0;
 						arrR_idx = 1;
-						for (uint8_t i = 0; i < 2; i++){
-							adcDataArray[i].sps = sps[index];
-							adcDataArray[i].length = bufferSizes[index];
-							adcDataArray[i].epochtime = 0;
-						}
 						ADS_state = ADS_INIT;
-						snprintf(str, sizeof(str), "SPS set to %u\n", adcDataArray[0].sps);
+						formatSPSIndex(sps_index, query_str, sizeof(query_str));
+						snprintf(str, sizeof(str), "SPS set to %s\n", query_str);
 						ITM_SendString(str);
+					}
+					else {
+						ITM_SendString("invalid SPS setting\n");
 					}
 				}
 
@@ -383,7 +400,8 @@ int main(void){
 				if (SD_state == SD_OK)
 					update_display_config(); 			//let the user select sample rates if ADS_READY || stop the recording when ADS_RECORDING
 
-				int32_t ch0 = calculate_average(adcDataArray[arrR_idx].data, adcDataArray[arrR_idx].length);
+				int32_t ch0 = calculate_average_channel(adcDataArray[arrR_idx].data,
+						adcDataArray[arrR_idx].length, adcDataArray[arrR_idx].channel, 0);
 				lcd_cursor(&lcd, 2,0);
 				uint8_t decimals=2;
 				int32_t abs_ch0 = (ch0 < 0) ? -ch0 : ch0; // Calculate absolute value

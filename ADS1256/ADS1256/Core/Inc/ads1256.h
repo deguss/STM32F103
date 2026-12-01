@@ -26,6 +26,8 @@
 #define PGA32 0x05
 #define PGA64 0x06
 
+#define SPS_HEADER_2_5 UINT16_MAX
+#define ADS1256_MAX_CHANNELS 4
 
 
 // Define the SPS options using enum for better readability
@@ -97,9 +99,15 @@ extern const uint8_t pga_const[NUM_PGA_OPTIONS];
 extern SPI_HandleTypeDef hspi1;
 
 int32_t calculate_average(const int32_t *Array, size_t length);
+int32_t calculate_average_channel(const int32_t *Array, size_t length, uint8_t channels, uint8_t channel);
 uint8_t check_range(int value, uint8_t LLIM, uint8_t ULIM);
 uint16_t getSPSindex(int input);
 uint16_t validateSPS(int input);
+bool parseSPSIndex(const char *input, uint8_t *index);
+void formatSPSIndex(uint8_t index, char *buffer, size_t buffer_size);
+uint16_t getSPSHeaderValue(uint8_t index);
+uint8_t validateChannelCount(int input);
+uint8_t getMaxSPSindex(uint8_t channels);
 uint8_t validatePGA(int input);
 uint8_t getPGAindex(int input);
 
@@ -111,9 +119,11 @@ uint8_t readRegister(uint8_t reg);
 uint8_t setupADS1256(void);
 void stopSampling(void);
 
-//sets channel on the fly without interrupting continuous AD conversion
+//Sets and verifies a differential input pair before continuous conversion starts.
 // for differential mode use any combination [0,7]. Use value of -1 to set input channel to AINCOM (single ended)
 uint8_t setChannel(int8_t AIN_P, int8_t AIN_N);
+//Switches an input pair during scanning and resets the ADS1256 digital filter.
+uint8_t setChannelForScan(uint8_t AIN_P, uint8_t AIN_N);
 
 //stops conversion, sets parameters and restart AD conversion with new parameters in continuous mode
 //valid datarate values are listed in definition above: SPS_30000 SPS15000 .. SPS_2_5

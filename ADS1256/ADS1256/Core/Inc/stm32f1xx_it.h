@@ -32,13 +32,13 @@
 #define ADCBUFLEN 125
 // struct must be of length MOD 4 = 0
 typedef struct {
-	uint16_t length;
-	uint16_t sps;
+	uint16_t length;	// time frames per channel
+	uint16_t sps;		// aggregate ADC SPS; SPS_HEADER_2_5 encodes 2.5 SPS
 	uint32_t epochtime;
 	uint8_t gain;
-	uint8_t channel;
+	uint8_t channel;	// number of channels in each frame
 	uint16_t res16;
-	int32_t data[ADCBUFLEN];
+	int32_t data[ADCBUFLEN];	// sample-major interleaved channel values
 } AdcDataArrayStruct;
 
 extern volatile int32_t encoder_count;
@@ -84,6 +84,7 @@ extern char GPS_rx_buf[]; // Buffer to store the received string
 extern uint16_t GPS_rx_index; // Index for the received_string buffer
 
 uint8_t transmitArrayOverUSB(AdcDataArrayStruct *arr);
+void configureAdcCapture(uint8_t channels, uint8_t rate_index, uint8_t gain);
 
 void NMI_Handler(void);
 void HardFault_Handler(void);

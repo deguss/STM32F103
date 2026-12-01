@@ -25,7 +25,7 @@ FRESULT readWriteConfigFile(const char* fname, bool overwrite){
 		snprintf(str, sizeof(str), "%u", config_channels);
 		fres = write_config(fname, false, "channels", str);	//append to newly created file
 		if (fres != FR_OK) 		goto err_write;
-		snprintf(str, sizeof(str), "%u", sps[sps_index]);
+		formatSPSIndex(sps_index, str, sizeof(str));
 		fres = write_config(fname, false, "sps", str);
 		if (fres != FR_OK) 		goto err_write;
 		snprintf(str, sizeof(str), "%u", pga[pga_index]);
@@ -38,20 +38,30 @@ FRESULT readWriteConfigFile(const char* fname, bool overwrite){
 
 	fres = read_config(fname, "channels", value, sizeof(value));
 	if (fres != FR_OK)		goto err_close;
-	config_channels = check_range(atoi(value), 1, 2);
+	config_channels = validateChannelCount(atoi(value));
 	ITM_SendString("channels=");
 	snprintf(str, sizeof(str), "%u\n", config_channels);
 	ITM_SendString(str);
 
 	fres = read_config(fname, "sps", value, sizeof(value));
 	if (fres != FR_OK)		goto err_close;
-	sps_index = getSPSindex(validateSPS(atoi(value)));
-	adcDataArray[0].sps = sps[sps_index];
-	adcDataArray[0].length = bufferSizes[sps_index];
-	adcDataArray[1].sps = sps[sps_index];
-	adcDataArray[1].length = bufferSizes[sps_index];
+	value[strcspn(value, "\r\n")] = '\0';
+	uint8_t parsed_sps_index;
+	if (!parseSPSIndex(value, &parsed_sps_index)) {
+		ITM_SendString("invalid sps config; using 100\n");
+		parsed_sps_index = 8;
+	}
+	sps_index = parsed_sps_index;
+	if (sps_index > getMaxSPSindex(config_channels)) {
+		sps_index = getMaxSPSindex(config_channels);
+	}
+	adcDataArray[0].sps = getSPSHeaderValue(sps_index);
+	adcDataArray[1].sps = getSPSHeaderValue(sps_index);
 	ITM_SendString("sps=");
-	snprintf(str, sizeof(str), "%u\n", adcDataArray[0].sps);
+	formatSPSIndex(sps_index, str, sizeof(str));
+	size_t sps_text_length = strlen(str);
+	str[sps_text_length] = '\n';
+	str[sps_text_length + 1] = '\0';
 	ITM_SendString(str);
 
 	fres = read_config(fname, "gain", value, sizeof(value));
@@ -99,6 +109,12 @@ FRESULT writeArrayToFile(AdcDataArrayStruct *arr, dateTimeStruct* startdT) {
     static char fn[6+1];		// HHMM
     static char path[25];	// YYYY-MM-DD/HHMM.bin
     static dateTimeStruct lastdT, dT;
+
+    if (arr == NULL || arr->channel == 0 || arr->channel > ADS1256_MAX_CHANNELS ||
+            validateChannelCount(arr->channel) != arr->channel ||
+            arr->length == 0 || arr->length > ADCBUFLEN / arr->channel) {
+        return FR_INVALID_PARAMETER;
+    }
 
     timer_perf = HAL_GetTick();
 
@@ -153,12 +169,24 @@ FRESULT writeArrayToFile(AdcDataArrayStruct *arr, dateTimeStruct* startdT) {
             fres = write_config_line(&metadataFil, "epochtime", str);
             if (fres != FR_OK) goto error_metadata_close;
 
-            snprintf(str, sizeof(str), "%u", arr->sps);
+            if (arr->sps == SPS_HEADER_2_5) {
+                snprintf(str, sizeof(str), "2.5");
+            } else {
+                snprintf(str, sizeof(str), "%u", (unsigned int)arr->sps);
+            }
             fres = write_config_line(&metadataFil, "sps", str);
             if (fres != FR_OK) goto error_metadata_close;
 
-            snprintf(str, sizeof(str), "%u", config_channels);
+            snprintf(str, sizeof(str), "%u", arr->channel);
             fres = write_config_line(&metadataFil, "channels", str);
+            if (fres != FR_OK) goto error_metadata_close;
+
+            const char *channel_order = (arr->channel == 1) ? "X" :
+                                        (arr->channel == 2) ? "X,Y" : "X,Y,Z,A";
+            fres = write_config_line(&metadataFil, "channel_order", channel_order);
+            if (fres != FR_OK) goto error_metadata_close;
+
+            fres = write_config_line(&metadataFil, "sps_semantics", "ADC conversions per second across all channels");
             if (fres != FR_OK) goto error_metadata_close;
 
             snprintf(str, sizeof(str), "%u", arr->gain);
@@ -197,7 +225,7 @@ FRESULT writeArrayToFile(AdcDataArrayStruct *arr, dateTimeStruct* startdT) {
 
 
     // Write binary data
-    size_t write_len = 12 + arr->length * sizeof(int32_t); // Header + data
+    size_t write_len = 12 + arr->length * arr->channel * sizeof(int32_t); // Header + interleaved data
     fres = f_write(&fil, arr, write_len, &bytesWritten); 	//7-11ms
     if (fres != FR_OK || bytesWritten != write_len) {
         ITM_SendString("could not write all data\n");
