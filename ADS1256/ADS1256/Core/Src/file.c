@@ -88,6 +88,7 @@ FRESULT stat_with_lfn(const char *path, FILINFO *fno) {
 FRESULT writeArrayToFile(AdcDataArrayStruct *arr, dateTimeStruct* startdT) {
     FRESULT fres;
     static FIL fil;
+    static FIL metadataFil;
     UINT bytesWritten;
     FILINFO fno;
     static bool fileOpen = false;
@@ -134,37 +135,49 @@ FRESULT writeArrayToFile(AdcDataArrayStruct *arr, dateTimeStruct* startdT) {
         // Create log file if needed
         snprintf(path, sizeof(path), "%s/%s.txt", base, fn);
         if (stat_with_lfn(path, &fno) != FR_OK) {
-            fres = f_open(&fil, path, FA_CREATE_ALWAYS | FA_WRITE);
+            fres = f_open(&metadataFil, path, FA_CREATE_ALWAYS | FA_WRITE);
             if (fres != FR_OK) {
                 ITM_SendString("failed to create log\n");
                 return fres;
             }
 
             snprintf(str, sizeof(str), "%4u-%02u-%02u", dT.year, dT.month, dT.day);
-            if (write_config_line(&fil, "start_day", str) != FR_OK) goto error_close;
+            fres = write_config_line(&metadataFil, "start_day", str);
+            if (fres != FR_OK) goto error_metadata_close;
 
             snprintf(str, sizeof(str), "%02u:%02u:%02u", dT.hours, dT.minutes, dT.seconds);
-            if (write_config_line(&fil, "start_time", str) != FR_OK) goto error_close;
+            fres = write_config_line(&metadataFil, "start_time", str);
+            if (fres != FR_OK) goto error_metadata_close;
 
             snprintf(str, sizeof(str), "%lu", arr->epochtime);
-            if (write_config_line(&fil, "epochtime", str) != FR_OK) goto error_close;
+            fres = write_config_line(&metadataFil, "epochtime", str);
+            if (fres != FR_OK) goto error_metadata_close;
 
             snprintf(str, sizeof(str), "%u", arr->sps);
-            if (write_config_line(&fil, "sps", str) != FR_OK) goto error_close;
+            fres = write_config_line(&metadataFil, "sps", str);
+            if (fres != FR_OK) goto error_metadata_close;
 
             snprintf(str, sizeof(str), "%u", config_channels);
-            if (write_config_line(&fil, "channels", str) != FR_OK) goto error_close;
+            fres = write_config_line(&metadataFil, "channels", str);
+            if (fres != FR_OK) goto error_metadata_close;
 
             snprintf(str, sizeof(str), "%u", arr->gain);
-            if (write_config_line(&fil, "ch1_gain", str) != FR_OK) goto error_close;
+            fres = write_config_line(&metadataFil, "ch1_gain", str);
+            if (fres != FR_OK) goto error_metadata_close;
 
-            f_sync(&fil);
-            f_close(&fil);
+            fres = f_sync(&metadataFil);
+            if (fres != FR_OK) goto error_metadata_close;
+
+            fres = f_close(&metadataFil);
+            if (fres != FR_OK) return fres;
         }
         snprintf(path, sizeof(path), "%s/%s.bin", base, fn);	// create binary file name
 
-        if (fileOpen)
-        	f_close(&fil);											// takes 21ms
+        if (fileOpen) {
+            fres = f_close(&fil);									// takes 21ms
+            if (fres != FR_OK) return fres;
+            fileOpen = false;
+        }
 
         fres = f_open(&fil, path, FA_WRITE | FA_OPEN_ALWAYS);		// takes appr. 40ms
         if (fres != FR_OK) {
@@ -206,8 +219,13 @@ FRESULT writeArrayToFile(AdcDataArrayStruct *arr, dateTimeStruct* startdT) {
 
     return FR_OK;
 
+error_metadata_close:
+    f_close(&metadataFil);
+    return fres;
+
 error_close:
     f_close(&fil);
+    fileOpen = false;
     return fres;
 }
 
@@ -276,7 +294,6 @@ FRESULT write_config_line(FIL* fil, const char* key, const char* value) {
         // Move the file pointer to the end
         fr = f_lseek(fil, f_size(fil));
         if (fr != FR_OK){
-        	f_close(fil);
         	return fr;
         }
     }
@@ -286,8 +303,7 @@ FRESULT write_config_line(FIL* fil, const char* key, const char* value) {
 
     fr = f_write(fil, line, strlen(line), &bytesWritten);
     if (fr != FR_OK || bytesWritten != strlen(line)) {
-        f_close(fil);
-        return fr;
+        return (fr != FR_OK) ? fr : FR_DISK_ERR;
     }
 
     return fr; // Return the result
