@@ -125,6 +125,9 @@ void stopSampling(void);
 uint8_t setChannel(int8_t AIN_P, int8_t AIN_N);
 //Switches an input pair during scanning and resets the ADS1256 digital filter.
 uint8_t setChannelForScan(uint8_t AIN_P, uint8_t AIN_N);
+extern volatile uint8_t ads_scan_mux_failed;
+extern volatile uint8_t ads_scan_mux_expected;
+extern volatile uint8_t ads_scan_mux_observed;
 
 //stops conversion, sets parameters and restart AD conversion with new parameters in continuous mode
 //valid datarate values are listed in definition above: SPS_30000 SPS15000 .. SPS_2_5
