@@ -120,16 +120,15 @@ uint8_t readRegister(uint8_t reg);
 uint8_t setupADS1256(void);
 void stopSampling(void);
 
-//Sets and verifies a differential input pair before continuous conversion starts.
+//Sets the differential input pair before acquisition starts.
 // for differential mode use any combination [0,7]. Use value of -1 to set input channel to AINCOM (single ended)
 uint8_t setChannel(int8_t AIN_P, int8_t AIN_N);
 //Switches an input pair during scanning and resets the ADS1256 digital filter.
 uint8_t setChannelForScan(uint8_t AIN_P, uint8_t AIN_N);
-extern volatile uint8_t ads_scan_mux_failed;
-extern volatile uint8_t ads_scan_mux_expected;
-extern volatile uint8_t ads_scan_mux_observed;
+uint8_t readConversion(int32_t *value);
+extern volatile uint8_t ads_scan_spi_failed;
 
-//stops conversion, sets parameters and restart AD conversion with new parameters in continuous mode
+//Configures the conversion rate and PGA, then runs self-calibration. Samples use RDATA mode.
 //valid datarate values are listed in definition above: SPS_30000 SPS15000 .. SPS_2_5
 //valid gain values are listed in definition above: PGA1 PGA2 .. PGA64
 void setGain(uint8_t drate, uint8_t gain);

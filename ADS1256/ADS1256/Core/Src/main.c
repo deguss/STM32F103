@@ -51,7 +51,7 @@ int main(void){
 	static uint32_t reported_adc_dropped_buffers;
 	static uint32_t usb_dropped_buffers;
 	static uint32_t reported_usb_dropped_buffers;
-	static uint8_t reported_scan_mux_error;
+	static uint8_t reported_scan_spi_error;
 	static uint32_t reported_usb_rx_dropped_packets;
 	char str[64];
 	uint16_t intADCraw[5];
@@ -366,9 +366,7 @@ int main(void){
 		}
 
 		if(ADS_state == ADS_INIT) {
-			ads_scan_mux_failed = 0;
-			ads_scan_mux_expected = UINT8_MAX;
-			ads_scan_mux_observed = UINT8_MAX;
+			ads_scan_spi_failed = 0;
 			HAL_Delay(300);
 			status = setupADS1256();
 			lcd_cursor(&lcd, 2,0);
@@ -377,12 +375,9 @@ int main(void){
 			ADS_state = startSampling();
 		}
 		if (ADS_state == ADS_ERROR) {
-			if (ads_scan_mux_failed && !reported_scan_mux_error) {
-				snprintf(str, sizeof(str), "Scan switch failed: MUX expected 0x%02X read 0x%02X\n",
-						(unsigned int)ads_scan_mux_expected,
-						(unsigned int)ads_scan_mux_observed);
-				ITM_SendString(str);
-				reported_scan_mux_error = 1;
+			if (ads_scan_spi_failed && !reported_scan_spi_error) {
+				ITM_SendString("ADS1256 scan SPI transaction failed\n");
+				reported_scan_spi_error = 1;
 			}
 			if (HAL_GetTick() - timer_ADS > 5000){ //check if 5s ellapsed
 				timer_ADS = HAL_GetTick();	//update timer with present value of time
@@ -393,7 +388,7 @@ int main(void){
 				ADS_state = ADS_INIT;
 			}
 		} else {
-			reported_scan_mux_error = 0;
+			reported_scan_spi_error = 0;
 		}
 
 		if (display_page == ADS && (ADS_state == ADS_READY || ADS_state == ADS_RECORDING )) {

@@ -1,9 +1,7 @@
 #include <ads1256.h>
 #include <string.h>
 
-volatile uint8_t ads_scan_mux_failed;
-volatile uint8_t ads_scan_mux_expected;
-volatile uint8_t ads_scan_mux_observed;
+volatile uint8_t ads_scan_spi_failed;
 
 // The corresponding sps values as an array
 const uint16_t sps[NUM_SPS_OPTIONS] = {
@@ -400,6 +398,7 @@ uint8_t setChannel(int8_t AIN_P, int8_t AIN_N) {
 	uint8_t MUX_CHANNEL;
 	uint8_t MUXP;
 	uint8_t MUXN;
+	uint8_t tx_data[3];
 
 	switch (AIN_P) {
 		case 0:
@@ -462,71 +461,72 @@ uint8_t setChannel(int8_t AIN_P, int8_t AIN_N) {
 	MUX_CHANNEL = MUXP | MUXN;
 
     while(NOT_DRDY) ; 	//wait to be ready
-    writeRegister(REG_MUX, MUX_CHANNEL);
-    if (readRegister(REG_MUX) == MUX_CHANNEL){
-    	return 0;
+    tx_data[0] = CMD_WREG_BASE | REG_MUX;
+    tx_data[1] = 0;
+    tx_data[2] = MUX_CHANNEL;
+    if (HAL_SPI_Transmit(&hspi1, tx_data, sizeof(tx_data), HAL_MAX_DELAY) != HAL_OK) {
+        ads_scan_spi_failed = 1;
+        return 1;
     }
-    return 1;
+    return 0;
 
 }
 
 uint8_t setChannelForScan(uint8_t AIN_P, uint8_t AIN_N) {
     uint8_t mux_channel;
     uint8_t command;
-    uint8_t mux_readback;
     uint8_t tx_data[3];
 
-    ads_scan_mux_failed = 0;
-    ads_scan_mux_expected = UINT8_MAX;
-    ads_scan_mux_observed = UINT8_MAX;
-
     if (AIN_P > 7 || AIN_N > 7) {
-        ads_scan_mux_failed = 1;
         return 1;
     }
 
     mux_channel = (uint8_t)((AIN_P << 4) | AIN_N);
-    ads_scan_mux_expected = mux_channel;
-    command = CMD_SDATAC;
-    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_mux_failed = 1;
-        return 1;
-    }
-
     tx_data[0] = CMD_WREG_BASE | REG_MUX;
     tx_data[1] = 0;
     tx_data[2] = mux_channel;
     if (HAL_SPI_Transmit(&hspi1, tx_data, sizeof(tx_data), HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_mux_failed = 1;
-        return 1;
-    }
-    waitAds1256ClockDelay();
-    mux_readback = readRegister(REG_MUX);
-    ads_scan_mux_observed = mux_readback;
-    if (mux_readback != mux_channel) {
-        ads_scan_mux_failed = 1;
+        ads_scan_spi_failed = 1;
         return 1;
     }
 
     command = CMD_SYNC;
     if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_mux_failed = 1;
+        ads_scan_spi_failed = 1;
         return 1;
     }
+    // At 72 MHz this exceeds t11 (24 ADS1256 CLKIN periods).
     for (volatile uint16_t delay_cycles = 0; delay_cycles < 400; delay_cycles++) {
         __NOP();
     }
     command = CMD_WAKEUP;
     if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_mux_failed = 1;
-        return 1;
-    }
-    command = CMD_RDATAC;
-    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_mux_failed = 1;
+        ads_scan_spi_failed = 1;
         return 1;
     }
 
+    return 0;
+}
+
+uint8_t readConversion(int32_t *value) {
+    uint8_t command = CMD_RDATA;
+    uint8_t adc_data[3];
+
+    if (value == NULL) {
+        return 1;
+    }
+    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
+        ads_scan_spi_failed = 1;
+        return 1;
+    }
+
+    waitAds1256ClockDelay();
+    if (HAL_SPI_Receive(&hspi1, adc_data, sizeof(adc_data), HAL_MAX_DELAY) != HAL_OK) {
+        ads_scan_spi_failed = 1;
+        return 1;
+    }
+
+    *value = concatenateToInt32(adc_data);
     return 0;
 }
 
@@ -547,7 +547,6 @@ void setGain(uint8_t drate, uint8_t gain) {
     //can last up to 2 seconds for low data rates
     while(NOT_DRDY) ;	//wait to complete
 
-    sendCommand(CMD_RDATAC);
     HAL_Delay(10);
 }
 

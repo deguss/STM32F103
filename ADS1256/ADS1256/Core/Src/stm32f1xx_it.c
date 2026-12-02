@@ -179,39 +179,53 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
 	switch (GPIO_Pin){
 		case (GPIO_PIN_0): // DATA READY INTTERUPT FROM ADS1256
 			//will be called on a falling edge of DRDY
-			HAL_SPI_Receive(&hspi1, adcData, 3, HAL_MAX_DELAY); // Receive 3 bytes of data
+			{
+				uint8_t completed_channel_index = scan_channel_index;
+				uint8_t next_channel_index = completed_channel_index + 1U;
+				int32_t conversion;
 
-			// Store frames sample-major: every channel at the same time index.
-			adcDataArray[arrW_idx].data[idx * active_channels + scan_channel_index] = concatenateToInt32(adcData);
-#if defined(DEBUG) && defined(TESTDATA)
-			adcDataArray[arrW_idx].data[idx * active_channels + scan_channel_index] = scan_channel_index + 1;
-#warning "TESTDATA ACTIVE!!!"
-#endif
-			scan_channel_index++;
-			if (scan_channel_index >= active_channels) {
-				scan_channel_index = 0;
-				idx++;
-				if(idx >= activeBufferLength()){
-					idx=0;
-					if (flagBufferFull){
-						adc_dropped_buffers++;
-					}
-					else {
-						adcDataArray[arrW_idx].length = activeBufferLength();
-						adcDataArray[arrW_idx].channel = active_channels;
-						//switch over to next ring buffer
-						arrR_idx=arrW_idx;		//read lags 1 behind write
-						flagBufferFull = 1;
-						arrW_idx = 1U - arrW_idx;
+				if (next_channel_index >= active_channels) {
+					next_channel_index = 0;
+				}
+
+				if (active_channels > 1) {
+					uint8_t ain_n = (uint8_t)(next_channel_index * 2U);
+					if (setChannelForScan((uint8_t)(ain_n + 1U), ain_n) != 0) {
+						HAL_NVIC_DisableIRQ(EXTI0_IRQn);
+						ADS_state = ADS_ERROR;
+						break;
 					}
 				}
-			}
 
-			if (active_channels > 1) {
-				uint8_t ain_n = (uint8_t)(scan_channel_index * 2);
-				if (setChannelForScan((uint8_t)(ain_n + 1), ain_n) != 0) {
+				if (readConversion(&conversion) != 0) {
 					HAL_NVIC_DisableIRQ(EXTI0_IRQn);
 					ADS_state = ADS_ERROR;
+					break;
+				}
+
+				// This DRDY belongs to the channel selected before the MUX switch.
+				adcDataArray[arrW_idx].data[idx * active_channels + completed_channel_index] = conversion;
+#if defined(DEBUG) && defined(TESTDATA)
+				adcDataArray[arrW_idx].data[idx * active_channels + completed_channel_index] = completed_channel_index + 1U;
+#warning "TESTDATA ACTIVE!!!"
+#endif
+				scan_channel_index = next_channel_index;
+				if (scan_channel_index == 0) {
+					idx++;
+					if(idx >= activeBufferLength()){
+						idx=0;
+						if (flagBufferFull){
+							adc_dropped_buffers++;
+						}
+						else {
+							adcDataArray[arrW_idx].length = activeBufferLength();
+							adcDataArray[arrW_idx].channel = active_channels;
+							//switch over to next ring buffer
+							arrR_idx=arrW_idx;		//read lags 1 behind write
+							flagBufferFull = 1;
+							arrW_idx = 1U - arrW_idx;
+						}
+					}
 				}
 			}
 			break;
