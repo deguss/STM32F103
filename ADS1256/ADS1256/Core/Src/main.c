@@ -80,7 +80,7 @@ int main(void){
 	ITM_SendString("\n");
 	lcd_line(&lcd, str);
 
-	snprintf(str,sizeof(str),"Piri Daniel 2025");
+	snprintf(str,sizeof(str),"Piri Daniel 2026");
 	ITM_SendString(str);
 	ITM_SendString("\n");
 	lcd_cursor(&lcd, 1, 0);
@@ -299,7 +299,7 @@ int main(void){
 						ITM_SendString(str);
 					}
 					else {
-						ITM_SendString("invalid SPS setting\n");
+						ITM_SendString("invalid SPS setting!\n");
 					}
 				}
 
@@ -324,12 +324,12 @@ int main(void){
 						ADS_state = ADS_INIT;
 					}
 					else {
-						ITM_SendString("invalid voltage range; use 5000,2500,1250,625,312,156,78 mV\n");
+						ITM_SendString("invalid voltage range!\n");
 					}
 				}
 			}
 			update_display_config();
-		} // end of interpreting commands received over USB --------------------
+		} // some USB error handling
 		uint32_t usb_rx_dropped_packets = CDC_RxDroppedPackets();
 		if (usb_rx_dropped_packets != reported_usb_rx_dropped_packets) {
 			snprintf(str, sizeof(str), "USB RX dropped packets: %lu\n",

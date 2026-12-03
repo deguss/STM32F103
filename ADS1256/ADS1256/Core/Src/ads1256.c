@@ -315,7 +315,7 @@ uint8_t readRegister(uint8_t reg){
     if (HAL_SPI_Transmit(&hspi1, command, 2, HAL_MAX_DELAY) != HAL_OK) {
         return UINT8_MAX;
     }
-    waitAds1256ClockDelay();
+    waitAds1256ClockDelay(); //consider only waiting 10 _NOP();
     if (HAL_SPI_Receive(&hspi1, &dat, 1, HAL_MAX_DELAY) != HAL_OK) {
         return UINT8_MAX;
     }
@@ -461,14 +461,12 @@ uint8_t setChannel(int8_t AIN_P, int8_t AIN_N) {
 	MUX_CHANNEL = MUXP | MUXN;
 
     while(NOT_DRDY) ; 	//wait to be ready
-    tx_data[0] = CMD_WREG_BASE | REG_MUX;
-    tx_data[1] = 0;
-    tx_data[2] = MUX_CHANNEL;
-    if (HAL_SPI_Transmit(&hspi1, tx_data, sizeof(tx_data), HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_spi_failed = 1;
-        return 1;
+
+    writeRegister(REG_MUX, MUX_CHANNEL);
+    if (readRegister(REG_MUX) == MUX_CHANNEL){
+    	return 0;
     }
-    return 0;
+    return 1;
 
 }
 
@@ -485,46 +483,33 @@ uint8_t setChannelForScan(uint8_t AIN_P, uint8_t AIN_N) {
     tx_data[0] = CMD_WREG_BASE | REG_MUX;
     tx_data[1] = 0;
     tx_data[2] = mux_channel;
-    if (HAL_SPI_Transmit(&hspi1, tx_data, sizeof(tx_data), HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_spi_failed = 1;
-        return 1;
-    }
+    HAL_SPI_Transmit(&hspi1, tx_data, sizeof(tx_data), HAL_MAX_DELAY);
 
-    command = CMD_SYNC;
-    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_spi_failed = 1;
-        return 1;
-    }
+
+    sendCommand(CMD_SYNC);
+
     // At 72 MHz this exceeds t11 (24 ADS1256 CLKIN periods).
     for (volatile uint16_t delay_cycles = 0; delay_cycles < 400; delay_cycles++) {
         __NOP();
     }
-    command = CMD_WAKEUP;
-    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_spi_failed = 1;
-        return 1;
-    }
+
+    sendCommand(CMD_WAKEUP);
 
     return 0;
 }
 
 uint8_t readConversion(int32_t *value) {
-    uint8_t command = CMD_RDATA;
     uint8_t adc_data[3];
 
     if (value == NULL) {
         return 1;
     }
-    if (HAL_SPI_Transmit(&hspi1, &command, 1, HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_spi_failed = 1;
-        return 1;
-    }
+
+    sendCommand(CMD_RDATA);
 
     waitAds1256ClockDelay();
-    if (HAL_SPI_Receive(&hspi1, adc_data, sizeof(adc_data), HAL_MAX_DELAY) != HAL_OK) {
-        ads_scan_spi_failed = 1;
-        return 1;
-    }
+
+    HAL_SPI_Receive(&hspi1, adc_data, sizeof(adc_data), HAL_MAX_DELAY);
 
     *value = concatenateToInt32(adc_data);
     return 0;
@@ -547,6 +532,7 @@ void setGain(uint8_t drate, uint8_t gain) {
     //can last up to 2 seconds for low data rates
     while(NOT_DRDY) ;	//wait to complete
 
+    sendCommand(CMD_RDATAC);
     HAL_Delay(10);
 }
 
